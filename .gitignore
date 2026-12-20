@@ -1,0 +1,13 @@
+.dart_tool/
+.packages
+.pub/
+build/
+android/
+ios/
+macos/
+linux/
+windows/
+web/
+*.apk
+*.aab
+artifacts/

@@ -1,0 +1,27 @@
+name: delivery_navigator
+description: Delivery Navigator Pro - Fast delivery route planner with Facebook/Messenger pin intake, real-road routing, COD tracking, and delivery history.
+publish_to: 'none'
+version: 4.0.0+4
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  geolocator: ^13.0.2
+  geocoding: ^3.0.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  url_launcher: ^6.3.1
+  shared_preferences: ^2.3.5
+  image_picker: ^1.1.2
+  http: ^1.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

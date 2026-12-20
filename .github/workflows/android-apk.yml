@@ -1,0 +1,125 @@
+name: Delivery Navigator Pro CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: delivery-navigator-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    name: Analyze, Test & Build Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0'
+
+      - name: Setup Flutter stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffolding & apply Facebook/Maps Intent Overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f android/app/build.gradle.kts && ! -f android/app/build.gradle ]]; then
+            flutter create --platforms=android --org com.example --project-name delivery_navigator .
+          fi
+
+          # Remove Flutter template widget_test.dart if flutter create generated one
+          rm -f test/widget_test.dart
+
+          # Apply custom AndroidManifest.xml (geo:, maps.app.goo.gl, ACTION_SEND Share Sheet)
+          cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
+          # Apply custom MainActivity.kt (Intent MethodChannel bridge)
+          mkdir -p android/app/src/main/kotlin/com/example/delivery_navigator
+          rm -f android/app/src/main/java/com/example/delivery_navigator/MainActivity.java
+          cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/example/delivery_navigator/MainActivity.kt
+
+          # Ensure compileSdk = 36 for latest AndroidX/geolocator plugins
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle = next((p for p in [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")] if p.is_file()), None)
+          if gradle is not None:
+              src = gradle.read_text(encoding="utf-8")
+              updated, count = re.subn(r"(?m)^(\s*compileSdk(?:Version)?\s*(?:=|\s)\s*)[^\n]+", r"\g<1>36", src, count=1)
+              if count == 1:
+                  gradle.write_text(updated, encoding="utf-8")
+                  print(f"Updated compileSdk to 36 in {gradle}")
+          PY
+
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/force-compile-sdk.gradle <<'EOF'
+          gradle.allprojects { project ->
+              project.afterEvaluate {
+                  if (project.plugins.hasPlugin('com.android.library') ||
+                      project.plugins.hasPlugin('com.android.application')) {
+                      project.android.compileSdkVersion 36
+                  }
+              }
+          }
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run unit tests
+        run: flutter test --reporter expanded
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p artifacts
+          cp build/app/outputs/flutter-apk/app-release.apk artifacts/Delivery-Navigator-Pro-release.apk
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-navigator-pro-release-apk
+          path: artifacts/Delivery-Navigator-Pro-release.apk
+          retention-days: 14
+
+      - name: Publish GitHub Release (on push to main/master)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v4.0.${{ github.run_number }}
+          name: Delivery Navigator Pro v4.0.${{ github.run_number }}
+          body: |
+            อัปเดต **Delivery Navigator Pro** (Build #${{ github.run_number }})
+            - รับลิงก์/หมุดพิกัดจาก Facebook / Messenger โดยตรง (`maps.app.goo.gl`, `geo:`, แชร์ข้อความ)
+            - ดึงเบอร์โทร + ยอดเก็บปลายทาง (COD) อัตโนมัติ
+            - แผนที่เต็มจอ + แผงรายการลากขึ้นลงได้ + จุดถัดไปกดนำทาง/โทร/ส่งแล้วในมือเดียว
+            - เรียงเส้นทางตามถนนจริง + เวลาถึง (ETA) ฟรีด้วย OSRM (พร้อมโหมดออฟไลน์ 2-Opt)
+            - ลากสลับลำดับ + ปักจุดส่งก่อน/ท้ายสุด + ส่งทีเดียว 10 จุดเข้า Google Maps + ประวัติย้อนหลัง
+          files: artifacts/Delivery-Navigator-Pro-release.apk
